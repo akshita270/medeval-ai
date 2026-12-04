@@ -1,16 +1,88 @@
 # MedEval AI
 
-**[Live demo](https://medeval-ai.vercel.app)** -- a working dashboard, not just a repo.
+**A medical RAG system that blocks any change that makes its answers worse.** An LLM judge scores every change against a golden dataset, and CI fails the build when quality drops.
 
-A production-style Retrieval-Augmented Generation (RAG) system for Type 2 diabetes
-research questions, built as an end-to-end evaluation and CI/CD platform rather than
-just a demo RAG app. It answers questions over a small corpus of real, CC-licensed
-PubMed/PMC research documents, and every change to retrieval, prompts, or the model
-is checked against a golden dataset by an independent LLM judge before it's allowed
-to ship.
+[![Live demo](https://img.shields.io/badge/Live_demo-medeval--ai.vercel.app-000000?style=for-the-badge&logo=vercel)](https://medeval-ai.vercel.app)
+![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)
+![Next.js](https://img.shields.io/badge/Next.js-000000?style=flat-square&logo=nextdotjs)
+![MLflow](https://img.shields.io/badge/MLflow-0194E2?style=flat-square&logo=mlflow&logoColor=white)
+![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white)
 
-No real patient data is used anywhere in this project. Quality gates here measure
-answer quality against a golden dataset — they do not certify clinical safety.
+> Demo project on Type 2 diabetes research papers. No real patient data. Not medical advice.
+
+<!-- DEMO GIF: record a 20-30 second screen capture of the Playground (ask a question, show citations),
+     save it as docs/demo.gif, then replace this comment with:
+     ![MedEval AI demo](docs/demo.gif) -->
+
+## Why it matters
+
+Most RAG demos stop at "it answers questions". This one answers a harder question: **how do you know a change did not make it worse?**
+
+**Real example:** raising retrieval from top-5 to top-8 chunks made the overall score go up, but faithfulness fell to 0.84 (the minimum is 0.85). The quality gate **failed the build**, and it did so on a real pull request ([PR #14](https://github.com/akshita270/medeval-ai/pull/14)). A single average score would have let it through.
+
+## Key features
+
+- **Hybrid retrieval:** BM25 + dense search fused with Reciprocal Rank Fusion, plus optional cross-encoder reranking.
+- **LLM-as-judge:** 6 metrics (correctness, faithfulness, relevance, context precision, context recall, abstention) on a 30-question golden dataset with verified evidence quotes.
+- **CI quality gate:** GitHub Actions checks every pull request per question and per metric against an approved baseline, and blocks the merge on a real drop.
+- **Guardrails:** checks for prompt injection, personal advice and patient identifiers on input, and citation grounding on output (19/19 adversarial tests passing).
+- **Experiment tracking:** every evaluation run is logged in MLflow so results can be compared over time.
+- **Live dashboard:** Playground, Dashboard, Monitoring, Evaluation Lab, Experiments and Pipeline pages, all reading real data.
+- **Tested:** 205 unit tests that run without an API key.
+
+## Results (real saved runs)
+
+| Setup (same 10-question sample) | Answer correctness | Faithfulness |
+|---|---|---|
+| Dense only | 0.83 | 0.76 |
+| Hybrid (BM25 + dense) | 0.87 | 0.99 |
+| Hybrid + rerank | 0.93 | 0.98 |
+
+Approved baseline on the full 30 questions: 85.1% overall. LLM-judged scores vary a little between runs, so small differences are not proof. See [known limitation](#a-known-documented-limitation).
+
+## Tech stack
+
+**Backend:** Python, FastAPI, Pydantic, ChromaDB, OpenAI API, rank-bm25, sentence-transformers, MLflow, pytest, ruff
+**Frontend:** Next.js, React, Tailwind, Recharts
+**Infra:** GitHub Actions, Hugging Face Spaces (backend), Vercel (frontend)
+
+## Quick start
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env   # then add your own OPENAI_API_KEY
+python scripts/build_index.py
+uvicorn app.main:app --reload
+```
+
+Run the tests (no API key needed, zero cost):
+
+```bash
+python -m pytest tests/unit/ -v
+```
+
+Run the dashboard against your local backend:
+
+```bash
+cd frontend && npm install && npm run dev
+```
+
+Open the app, go to **Playground**, and set the backend address to `http://localhost:8000`.
+To run a real evaluation (uses real API credits): `python scripts/run_evaluation.py`.
+
+## Roadmap
+
+Taken from the known gaps described below:
+
+- [ ] Average each judge metric over several repeated calls to cut run-to-run variance (deferred because it multiplies judge cost)
+- [ ] Full automated diagnosis of failed CI runs (today it reports the real run status)
+- [ ] Re-run evaluations from the dashboard (left out on purpose until the API has auth, since a public button would spend API credits)
+
+---
+
+# Deep dive
 
 ## Why this project exists
 
@@ -288,37 +360,3 @@ frontend/       Next.js dashboard UI, wired to the real backend (see app/main.py
                 /stats, /evaluation/runs, and /pipeline/runs endpoints)
 .github/        GitHub Actions workflows (pr.yml, release.yml)
 ```
-
-## Running it locally
-
-```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env   # then fill in your own OPENAI_API_KEY
-python scripts/build_index.py
-uvicorn app.main:app --reload
-```
-
-Run the test suite (no API key needed, zero cost):
-```bash
-python -m pytest tests/unit/ -v
-```
-
-Run a real evaluation (costs real API credits):
-```bash
-python scripts/run_evaluation.py
-```
-
-Run the dashboard against that local backend:
-```bash
-cd frontend && npm install && npm run dev
-```
-Open the app, go to Playground, and set the backend address field (top of the
-page) to wherever the API is actually running -- `http://localhost:8000` for the
-command above.
-
-## Tech stack
-
-FastAPI, Pydantic, ChromaDB, OpenAI API, rank-bm25, sentence-transformers
-(cross-encoder reranking), MLflow, pytest, ruff, GitHub Actions, Hugging Face
-Spaces. Frontend: Next.js, React, Tailwind, Recharts, deployed on Vercel.
